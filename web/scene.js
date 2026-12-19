@@ -1,34 +1,49 @@
 /* 写実表示: 国土地理院の航空写真＋標高(地形)＋空、建物を実際の外壁に近い色に。
  * SolarScene.enable(map, { base: "tiles/", before: "bld", hide: [レイヤID...], bldColor: 式 })
- * タイルは fetch_gsi.py が作るパック(index.json + p*.bin)から読む。無いズームは上位タイルを拡大して使う。
+ * タイルは fetch_gsi.py が作る画像（8×8タイルを1枚にまとめたもの）から切り出す。無いズームは上位タイルを拡大して使う。
  */
 (function () {
-  let INDEX = null, BASE = "", packs = {};
-  const loadPack = n => packs[n] ??= fetch(BASE + INDEX.packs[n]).then(r => {
-    if (!r.ok) throw new Error(INDEX.packs[n] + " " + r.status);
-    return r.arrayBuffer();
-  });
-  const blank = {};
+  let INDEX = null, BASE = "";
+  // 8×8タイルをまとめた画像（fetch_gsi.py）。展開した画像は最近使った10枚だけ保持
+  const atlases = new Map(), LRU = 10;
+  const atlas = (kind, z, bx, by) => {
+    const key = `${kind}/${z}/${bx}_${by}`;
+    let p = atlases.get(key);
+    if (p) { atlases.delete(key); atlases.set(key, p); return p; }
+    p = fetch(`${BASE}${key}.${kind === "d" ? "png" : "webp"}`)
+      .then(r => { if (!r.ok) throw new Error(key + " " + r.status); return r.blob(); })
+      .then(b => createImageBitmap(b, { colorSpaceConversion: "none", premultiplyAlpha: "none" }));
+    p.catch(() => atlases.delete(key));
+    atlases.set(key, p);
+    while (atlases.size > LRU) atlases.delete(atlases.keys().next().value);  // close()はしない（切り出し中の可能性）
+    return p;
+  };
+  const masks = {};
+  const has = (kind, z, x, y) => {
+    const key = `${kind}${z}/${x >> 3}_${y >> 3}`;
+    let m = masks[key];
+    if (m === undefined) { const h = INDEX[kind][z]?.[`${x >> 3}_${y >> 3}`]; m = masks[key] = h ? BigInt("0x" + h) : 0n; }
+    return ((m >> BigInt((x & 7) + (y & 7) * 8)) & 1n) === 1n;
+  };
+  const OPT = { premultiplyAlpha: "none", colorSpaceConversion: "none" };
+  // 切り出したImageBitmapをそのまま返す（MapLibreは再デコード不要）。ワーカーへ転送されるので毎回新しく作る
   async function blankTile(kind) {
-    if (blank[kind]) return blank[kind];
     const c = new OffscreenCanvas(256, 256), g = c.getContext("2d");
     if (kind === "d") { g.fillStyle = "rgb(128,0,0)"; g.fillRect(0, 0, 256, 256); }  // 標高0m
-    return blank[kind] = await (await c.convertToBlob({ type: "image/png" })).arrayBuffer();
+    return createImageBitmap(c, OPT);
   }
   async function getTile(kind, z, x, y) {
-    const t = INDEX[kind][`${z}/${x}/${y}`];
-    if (t) { const b = await loadPack(t[0]); return b.slice(t[1], t[1] + t[2]); }
-    // 上位のタイルを探して切り出し・拡大
-    for (let dz = 1; dz <= 8 && z - dz >= 0; dz++) {
-      const pz = z - dz, px = x >> dz, py = y >> dz, p = INDEX[kind][`${pz}/${px}/${py}`];
-      if (!p) continue;
-      const buf = await loadPack(p[0]);
-      const bmp = await createImageBitmap(new Blob([buf.slice(p[1], p[1] + p[2])]));
-      const n = 1 << dz, s = 256 / n, sx = (x - (px << dz)) * s, sy = (y - (py << dz)) * s;
-      const c = new OffscreenCanvas(256, 256), g = c.getContext("2d");
-      g.imageSmoothingEnabled = kind !== "d";  // 標高は値が混ざらないよう最近傍
-      g.drawImage(bmp, sx, sy, s, s, 0, 0, 256, 256);
-      return (await c.convertToBlob({ type: kind === "d" ? "image/png" : "image/jpeg", quality: 0.9 })).arrayBuffer();
+    // そのズームに無ければ上位のタイルを探して拡大
+    for (let dz = 0; dz <= 10 && z - dz >= 0; dz++) {
+      const pz = z - dz, px = x >> dz, py = y >> dz;
+      if (!has(kind, pz, px, py)) continue;
+      const bmp = await atlas(kind, pz, px >> 3, py >> 3);
+      const n = 1 << dz, s = 256 / n;
+      const sx = (px & 7) * 256 + (x - (px << dz)) * s, sy = (py & 7) * 256 + (y - (py << dz)) * s;
+      if (dz === 0) return createImageBitmap(bmp, sx, sy, 256, 256, OPT);
+      // 標高は値が混ざらないよう最近傍
+      return createImageBitmap(bmp, sx, sy, s, s, { ...OPT, resizeWidth: 256, resizeHeight: 256,
+        resizeQuality: kind === "d" ? "pixelated" : "high" });
     }
     return blankTile(kind);
   }

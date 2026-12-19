@@ -3,8 +3,9 @@ usage:
   python3 scripts/fetch_gsi.py <出力dir> --bbox xmin,ymin,xmax,ymax --bldg <建物ファイル...> [--z18min 20] [--cache DIR]
 
 出力:
-  <出力dir>/index.json  {"s":{"z/x/y":[pack,offset,len]}, "d":{...}, "packs":[...], "photo":{...}, "dem":{...}}
-  <出力dir>/p<N>.bin    タイルを連結したもの（写真=WebP、標高=Terrarium形式PNG）
+  <出力dir>/index.json         {"s":{z:{"bx_by":mask}}, "d":{...}, "photo":{...}, "dem":{...}, "bbox":[...]}
+  <出力dir>/s/<z>/<bx>_<by>.webp  写真。8×8タイル(2048px)。maskはタイルの有無(16進、bit = tx + ty*8)
+  <出力dir>/d/<z>/<bx>_<by>.png   標高（Terrarium形式）。同上
 写真の範囲: z8-16 はbbox全域、z17 は建物のあるタイル、z18 は建物が --z18min 棟以上のタイル（と、その親）。
 標高: dem_png z9-14 をbbox全域。
 出典: 国土地理院（シームレス空中写真、標高タイル）を加工して作成
@@ -103,9 +104,9 @@ def main():
         k, z, x, y = j
         if k == "s":
             b = get(f"{BASE}/seamlessphoto/{z}/{x}/{y}.jpg", f"{A.cache}/s/{z}/{x}/{y}.jpg")
-            return j, photo(b) if b else None
+            return j, Image.open(io.BytesIO(b)).convert("RGB") if b else None
         b = get(f"{BASE}/dem_png/{z}/{x}/{y}.png", f"{A.cache}/d/{z}/{x}/{y}.png")
-        return j, dem(b) if b else None
+        return j, Image.open(io.BytesIO(dem(b))).convert("RGB") if b else None
 
     res = {}
     with ThreadPoolExecutor(4) as ex:
@@ -115,45 +116,37 @@ def main():
             if i % 500 == 0:
                 print(f"{i}/{len(jobs)}", file=sys.stderr)
 
-    # ズーム帯と範囲でまとめる（表示中の範囲・ズームの分だけ読み込むため）
-    #   z<12: 1つ、z12-15: z11の親ごと、z16-18: z14の親ごと。上限を超えたら分割
-    os.makedirs(A.out, exist_ok=True)
-    for f in os.listdir(A.out):
+    # 8×8タイルを1枚の画像(2048px)にまとめる（写真=WebP、標高=PNG）。配信できる形式・ファイル数にするため
+    import shutil
+    for k in ("s", "d"):
+        shutil.rmtree(os.path.join(A.out, k), ignore_errors=True)
+    for f in os.listdir(A.out) if os.path.isdir(A.out) else []:
         if f.endswith(".bin"):
             os.remove(os.path.join(A.out, f))
-    groups = {}
-    for (k, z, x, y), data in res.items():
-        if z < 12:   g = (k, "lo", 0, 0)
-        elif z < 16: g = (k, "mid", x >> (z - 11), y >> (z - 11))
-        else:        g = (k, "hi", x >> (z - 14), y >> (z - 14))
-        groups.setdefault(g, []).append(((k, z, x, y), data))
-    index = {"s": {}, "d": {}, "packs": [], "groups": {}}
-    for g in sorted(groups, key=str):
-        items = sorted(groups[g])
-        buf, start = [], 0
-        def flush():
-            nonlocal buf, start
-            if not buf:
-                return
-            n = len(index["packs"]); name = f"p{n}.bin"
-            with open(os.path.join(A.out, name), "wb") as fp:
-                for (k, z, x, y), data, off in buf:
-                    fp.write(data)
-                    index[k][f"{z}/{x}/{y}"] = [n, off, len(data)]
-            index["packs"].append(name); buf, start = [], 0
-        for key, data in items:
-            if start + len(data) > PACK_MAX:
-                flush()
-            buf.append((key, data, start))
-            start += len(data)
-        flush()
-    zs = lambda k: sorted({int(t.split("/")[0]) for t in index[k]})
+    blocks = {}
+    for (k, z, x, y), img in res.items():
+        blocks.setdefault((k, z, x >> 3, y >> 3), []).append((x & 7, y & 7, img))
+    index = {"s": {}, "d": {}}
+    total = 0
+    for (k, z, bx, by), items in sorted(blocks.items()):
+        atlas = Image.new("RGB", (2048, 2048), (128, 0, 0) if k == "d" else (96, 104, 96))
+        mask = 0
+        for tx, ty, img in items:
+            atlas.paste(img, (tx * 256, ty * 256)); mask |= 1 << (tx + ty * 8)
+        d = os.path.join(A.out, k, str(z)); os.makedirs(d, exist_ok=True)
+        fn = os.path.join(d, f"{bx}_{by}." + ("png" if k == "d" else "webp"))
+        if k == "d":
+            atlas.save(fn, "PNG", optimize=True)
+        else:
+            atlas.save(fn, "WEBP", quality=65, method=6)
+        total += os.path.getsize(fn)
+        index[k].setdefault(str(z), {})[f"{bx}_{by}"] = format(mask, "x")  # 64bitを16進文字列で
+    zs = lambda k: sorted(int(z) for z in index[k])
     index["photo"] = {"minzoom": zs("s")[0], "maxzoom": zs("s")[-1]}
     index["dem"] = {"minzoom": zs("d")[0], "maxzoom": zs("d")[-1], "encoding": "terrarium"}
     index["bbox"] = bb
     json.dump(index, open(os.path.join(A.out, "index.json"), "w"), separators=(",", ":"))
-    total = sum(os.path.getsize(os.path.join(A.out, p)) for p in index["packs"])
-    print(f"packs {len(index['packs'])}, {total / 1e6:.1f} MB, photo {len(index['s'])}, dem {len(index['d'])}", file=sys.stderr)
+    print(f"atlases {len(blocks)}, {total / 1e6:.1f} MB, photo {sum(1 for j in res if j[0] == 's')}, dem {sum(1 for j in res if j[0] == 'd')}", file=sys.stderr)
 
 if __name__ == "__main__":
     main()
