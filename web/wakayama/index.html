@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>和歌山市 3Dマップ</title>
+<meta name="claude:search" content="和歌山市の建物約18.7万棟を国土交通省PLATEAUの3D都市モデル（2023年度、LOD1）から立体表示する3D地図。建物を用途・実測高さ・洪水浸水深・津波浸水深・構造で色分けでき、クリックで属性を表示する。回転・傾き操作ができる都市モデルビューア。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600&family=Noto+Sans+JP:wght@400;600&display=swap" rel="stylesheet">
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1726);--ink:light-dark(#10223a,#e8f1f8);--sub:light-dark(#4a5d75,#9fb3c8);--sky:#4fb3e8;--acc:#ff7a1a;--band:light-dark(#4fb3e8,#123252);--bandInk:light-dark(#10223a,#e8f1f8);--panel:light-dark(#ffffffee,#0f2135ee);--line:light-dark(#d5dee6,#24405e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans JP",system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+header{background:var(--band);color:var(--bandInk);padding:14px clamp(16px,3vw,32px);display:flex;flex-wrap:wrap;gap:8px 32px;align-items:end}
+h1{font:600 clamp(24px,4vw,40px)/1.05 Outfit,"Noto Sans JP",sans-serif;margin:0}
+h1 small{display:block;font:400 14px/1.4 "Noto Sans JP",sans-serif;margin-top:6px}
+.figs{display:flex;flex-wrap:wrap;gap:4px 24px;margin-inline-start:auto}
+.figs div{font-size:13px}.figs b{display:block;font:600 24px/1.1 Outfit,sans-serif}
+main{position:relative;flex:1}
+#map{position:absolute;inset:0}
+#status{position:absolute;inset:0;display:grid;place-items:center;font-size:15px;color:var(--sub);pointer-events:none}
+aside{position:absolute;top:12px;left:12px;width:290px;max-height:calc(100% - 24px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;font-size:14px;backdrop-filter:blur(6px)}
+aside h2{font-size:14px;font-weight:600;margin:12px 0 6px}aside h2:first-child{margin-top:0}
+.seg{display:flex;flex-wrap:wrap;gap:4px}
+.seg button{flex:1 1 30%;min-height:40px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--ink);font:inherit;font-size:13px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--sky);border-color:var(--sky);color:#10223a;font-weight:600}
+button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+ul{list-style:none;margin:8px 0 0;padding:0}
+li{display:flex;align-items:center;gap:8px;padding:2px 0;font-size:13px}
+li i{width:14px;height:14px;border-radius:3px;flex:none}
+li span{margin-inline-start:auto;color:var(--sub);font-variant-numeric:tabular-nums}
+label{display:flex;align-items:center;gap:8px;min-height:32px;cursor:pointer}
+input[type=checkbox]{width:18px;height:18px;accent-color:var(--acc)}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.row button{flex:1 1 40%;min-height:40px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--ink);font:inherit;font-size:13px;cursor:pointer}
+.note{color:var(--sub);font-size:13px;margin:10px 0 0}
+#toggle{display:none}
+.maplibregl-popup-content{background:var(--panel);color:var(--ink);font:13px/1.5 "Noto Sans JP",sans-serif;padding:10px 12px}
+.maplibregl-popup-tip{display:none}
+.maplibregl-popup-content dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:0}.maplibregl-popup-content dt{color:var(--sub)}.maplibregl-popup-content dd{margin:0}
+@media(max-width:640px){aside{top:auto;bottom:8px;left:8px;right:8px;width:auto;max-height:55%}aside.closed>*:not(#toggle){display:none}#toggle{display:block;width:100%;min-height:40px;border:0;background:transparent;color:var(--ink);font:inherit;font-weight:600;text-align:start;padding:0}aside.closed #toggle::after{content:" ▲"}aside:not(.closed) #toggle::after{content:" ▼"}.figs{margin-inline-start:0}}
+</style>
+</head>
+<body>
+<header>
+  <h1>和歌山市 3Dマップ<small>PLATEAU 建築物モデル（2023年度・LOD1）。高さは実測値</small></h1>
+  <div class="figs">
+    <div><b id="fTotal">—</b>建物数</div>
+    <div><b id="fMax">—</b>最高の建物</div>
+    <div><b id="fFlood">—</b>洪水浸水想定内</div>
+  </div>
+</header>
+<main>
+  <div id="map"></div>
+  <div id="status">読込中…</div>
+  <aside id="panel">
+    <button id="toggle" type="button">表示設定</button>
+    <h2>色分け</h2>
+    <div class="seg" role="group" aria-label="色分け" id="modes"></div>
+    <ul id="legend"></ul>
+    <h2>レイヤ</h2>
+    <label><input id="lCover" type="checkbox" checked>森林・農地・水域</label>
+    <label><input id="lRoad" type="checkbox" checked>道路</label>
+    <div class="row">
+      <button id="vAll" type="button">市全体</button>
+      <button id="vCore" type="button">中心部</button>
+      <button id="v2d" type="button">真上から</button>
+      <button id="v3d" type="button">斜めから</button>
+    </div>
+    <p class="note">洪水は想定最大規模（L2）の河川全体での最大浸水深。建物をクリックで属性表示。</p>
+    <p class="note">データ: 国土交通省 Project PLATEAU 和歌山市 3D都市モデル（CC BY 4.0）。背景: © OpenStreetMap contributors (ODbL)、Overture Maps Foundation。</p>
+  </aside>
+</main>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// 用途の色（meta.usage の並び順に対応）
+const UCOL = {
+  "業務施設": "#2b6cb0", "商業施設": "#ff7a1a", "宿泊施設": "#e0457b", "商業系複合施設": "#ff9f4a",
+  "住宅": "#9cc9e6", "共同住宅": "#4fb3e8", "店舗等併用住宅": "#ffc38a", "店舗等併用共同住宅": "#f5a35c",
+  "作業所併用住宅": "#c4b5e8", "官公庁施設": "#c23b3b", "文教厚生施設": "#e8c21a", "運輸倉庫施設": "#8a6fc9",
+  "工場": "#6b4fb3", "農林漁業用施設": "#8fae5a", "供給処理施設": "#7b8794", "防衛施設": "#4a4a4a",
+  "その他": "#b8c2cc", "不明": "#d0d6dc",
+};
+// 浸水深の階級（ハザードマップの標準的な配色）
+const DEPTH = [[0.5, "0.5m未満", "#f7f5a9"], [3, "0.5〜3m", "#ffd8c0"], [5, "3〜5m", "#ffb7b7"], [10, "5〜10m", "#ff9191"], [20, "10〜20m", "#f285c9"], [Infinity, "20m以上", "#dc7adc"]];
+const HEIGHT = [[6, "6m未満", "#cfe6f5"], [12, "6〜12m", "#8cc8ec"], [20, "12〜20m", "#4fb3e8"], [31, "20〜31m", "#1f6fb0"], [60, "31〜60m", "#ff7a1a"], [Infinity, "60m以上", "#e8380d"]];
+const SCOL = { "木造": "#c8915a", "非木造": "#7b8794", "不明": "#d0d6dc" };
+const NONE = "#c3ccd5";
+
+const MODES = [["u", "用途"], ["h", "高さ"], ["fd", "洪水"], ["td", "津波"], ["st", "構造"]];
+const state = { mode: "u" };
+let meta, stats;
+
+const dark = () => {
+  const t = document.documentElement.dataset.theme;
+  return t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+};
+const pal = () => dark()
+  ? { sea: "#0b1726", land: "#13263b", city: "#172d45", forest: "#18382f", grass: "#1d3a2c", farm: "#2a3a26", water: "#1f4f78", road: "#4d6784", edge: "#9fb3c8" }
+  : { sea: "#bfe0f2", land: "#eef1ec", city: "#ffffff", forest: "#d4e8cf", grass: "#e2efd6", farm: "#efedd2", water: "#a9d6f0", road: "#a9b6c3", edge: "#10223a" };
+
+let got = 0;
+const tick = b => { got += b; const s = $("status"); if (s) s.textContent = `読込中… ${(got / 1e6).toFixed(1)} MB`; };
+async function load(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(url + " " + r.status);
+  const rd = r.body.getReader(), parts = [];
+  for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); tick(value.length); }
+  return JSON.parse(await new Blob(parts).text());
+}
+
+// 軽量形式 → GeoJSON
+function decode(chunk, out) {
+  const [ox, oy] = chunk.o, q = chunk.q;
+  for (const r of chunk.b) {
+    const rings = [];
+    for (let k = 6; k < r.length; k++) {
+      const a = r[k]; let x = a[0], y = a[1];
+      const ring = [[ox + x / q, oy + y / q]];
+      for (let i = 2; i < a.length; i += 2) { x += a[i]; y += a[i + 1]; ring.push([ox + x / q, oy + y / q]); }
+      ring.push(ring[0]);
+      rings.push(ring);
+    }
+    out.push({ type: "Feature", id: out.length, geometry: { type: "Polygon", coordinates: rings },
+      properties: { u: r[0], h: r[1] < 0 ? 3 : r[1] / 10, s: r[2], st: r[3], fd: r[4] / 10, td: r[5] / 10 } });
+  }
+}
+
+const map = new maplibregl.Map({
+  container: "map",
+  style: { version: 8, sources: {}, layers: [{ id: "bg", type: "background", paint: { "background-color": pal().sea } }] },
+  center: [135.17, 34.23], zoom: 12, pitch: 55, bearing: -20, maxPitch: 75, attributionControl: false,
+});
+map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
+
+const stepExpr = (prop, classes, none) => {
+  const e = ["step", ["get", prop], classes[0][2]];
+  classes.slice(0, -1).forEach(([t], i) => e.push(t, classes[i + 1][2]));
+  return none ? ["case", ["<=", ["get", prop], 0], NONE, e] : e;
+};
+function colorExpr() {
+  switch (state.mode) {
+    case "u": return ["match", ["get", "u"], ...meta.usage.flatMap((n, i) => [i, UCOL[n] || NONE]), NONE];
+    case "h": return stepExpr("h", HEIGHT);
+    case "fd": return stepExpr("fd", DEPTH, true);
+    case "td": return stepExpr("td", DEPTH, true);
+    case "st": return ["match", ["get", "st"], ...meta.structure.flatMap((n, i) => [i, SCOL[n] || NONE]), NONE];
+  }
+}
+function legend() {
+  let rows;
+  const cls = (arr, key) => arr.map(([, l, c], i) => [l, c, stats[key][i]]);
+  if (state.mode === "u") rows = meta.usage.map((n, i) => [n, UCOL[n] || NONE, stats.u[i]]).filter(r => r[2]).sort((a, b) => b[2] - a[2]);
+  if (state.mode === "h") rows = cls(HEIGHT, "h");
+  if (state.mode === "fd") rows = [...cls(DEPTH, "fd"), ["想定なし", NONE, stats.fd0]];
+  if (state.mode === "td") rows = [...cls(DEPTH, "td"), ["想定なし", NONE, stats.td0]];
+  if (state.mode === "st") rows = meta.structure.map((n, i) => [n, SCOL[n] || NONE, stats.st[i]]);
+  $("legend").innerHTML = rows.map(([l, c, n]) => `<li><i style="background:${c}"></i>${esc(l)}<span>${(n || 0).toLocaleString()}</span></li>`).join("");
+}
+$("modes").innerHTML = MODES.map(([k, l]) => `<button type="button" data-m="${k}" aria-pressed="${k === state.mode}">${l}</button>`).join("");
+$("modes").addEventListener("click", e => {
+  const m = e.target.closest("button")?.dataset.m; if (!m) return;
+  state.mode = m;
+  for (const b of $("modes").children) b.setAttribute("aria-pressed", b.dataset.m === m);
+  if (map.getLayer("bld")) map.setPaintProperty("bld", "fill-extrusion-color", colorExpr());
+  legend();
+});
+
+let bounds;
+const CORE = [[135.150, 34.212], [135.195, 34.240]];  // 和歌山城・JR和歌山駅・南海和歌山市駅周辺
+const fit = (b, pitch = 55) => map.fitBounds(b, { padding: { top: 40, bottom: 40, left: innerWidth > 640 ? 320 : 20, right: 40 }, pitch, bearing: pitch ? -20 : 0, duration: 800 });
+
+function applyTheme() {
+  const p = pal();
+  map.setPaintProperty("bg", "background-color", p.sea);
+  if (!map.getLayer("land")) return;
+  map.setPaintProperty("land", "fill-color", p.land);
+  map.setPaintProperty("city", "fill-color", p.city);
+  map.setPaintProperty("cover", "fill-color", ["match", ["get", "kind"], "forest", p.forest, "shrub", p.forest, "grass", p.grass, "wetland", p.grass, "farm", p.farm, "water", p.water, p.city]);
+  map.setPaintProperty("water-line", "line-color", p.water);
+  map.setPaintProperty("roads", "line-color", p.road);
+  map.setPaintProperty("edge", "line-color", p.edge);
+}
+
+const D = "data/";
+(async () => {
+  meta = await load(D + "meta.json");
+  const [land, boundary, cover, roads, ...chunks] = await Promise.all([
+    "wakayama_land.geojson", "wakayama_boundary.geojson", "wakayama_cover.geojson", "wakayama_roads.geojson",
+    ...Array.from({ length: meta.parts }, (_, i) => `bldg_${i}.json`)].map(f => load(D + f)));
+  const feats = [];
+  for (const c of chunks) decode(c, feats);
+
+  const bin = (v, arr) => arr.findIndex(([t]) => v < t);
+  stats = { u: [], st: [], h: [], fd: [], td: [], fd0: 0, td0: 0 };
+  let hmax = 0;
+  for (const { properties: p } of feats) {
+    stats.u[p.u] = (stats.u[p.u] || 0) + 1;
+    stats.st[p.st] = (stats.st[p.st] || 0) + 1;
+    const hi = bin(p.h, HEIGHT); stats.h[hi] = (stats.h[hi] || 0) + 1;
+    if (p.fd > 0) { const i = bin(p.fd, DEPTH); stats.fd[i] = (stats.fd[i] || 0) + 1; } else stats.fd0++;
+    if (p.td > 0) { const i = bin(p.td, DEPTH); stats.td[i] = (stats.td[i] || 0) + 1; } else stats.td0++;
+    if (p.h > hmax) hmax = p.h;
+  }
+  $("fTotal").textContent = feats.length.toLocaleString();
+  $("fMax").textContent = hmax + "m";
+  $("fFlood").textContent = Math.round(100 * (feats.length - stats.fd0) / feats.length) + "%";
+
+  const [x0, y0, x1, y1] = meta.bbox;
+  bounds = [[x0, y0], [x1, y1]];
+
+  await new Promise(r => map.loaded() ? r() : map.once("load", r));
+  map.addSource("land", { type: "geojson", data: land });
+  map.addSource("boundary", { type: "geojson", data: boundary });
+  map.addSource("cover", { type: "geojson", data: cover });
+  map.addSource("roads", { type: "geojson", data: roads });
+  map.addSource("bld", { type: "geojson", data: { type: "FeatureCollection", features: feats } });
+  map.addLayer({ id: "land", type: "fill", source: "land", paint: { "fill-color": "#eee" } });
+  map.addLayer({ id: "city", type: "fill", source: "boundary", paint: { "fill-color": "#fff" } });
+  map.addLayer({ id: "cover", type: "fill", source: "cover", filter: ["!=", ["get", "kind"], "water_line"], paint: { "fill-color": "#ccc" } });
+  map.addLayer({ id: "water-line", type: "line", source: "cover", filter: ["==", ["get", "kind"], "water_line"], paint: { "line-color": "#aad", "line-width": 1.5 } });
+  map.addLayer({ id: "roads", type: "line", source: "roads", paint: { "line-color": "#999",
+    "line-width": ["interpolate", ["linear"], ["zoom"], 11, ["match", ["get", "class"], ["motorway", "trunk", "primary"], 1.4, 0.3], 17, ["match", ["get", "class"], ["motorway", "trunk", "primary"], 10, 4]] } });
+  map.addLayer({ id: "edge", type: "line", source: "boundary", paint: { "line-color": "#000", "line-width": 1.5, "line-dasharray": [3, 2] } });
+  map.addLayer({ id: "bld", type: "fill-extrusion", source: "bld", paint: {
+    "fill-extrusion-color": colorExpr(), "fill-extrusion-height": ["get", "h"], "fill-extrusion-opacity": 0.95 } });
+  applyTheme();
+  legend();
+  fit(CORE, 60);
+  $("status").remove();
+})().catch(e => { $("status").textContent = "読み込み失敗: " + e.message; });
+
+const dep = v => v > 0 ? `${v} m` : "想定なし";
+map.on("click", "bld", e => {
+  const p = e.features[0].properties;
+  const rows = [["用途", meta.usage[p.u]], ["高さ", `${p.h} m`], ["階数", p.s >= 0 ? `${p.s} 階` : null],
+    ["構造", meta.structure[p.st]], ["洪水浸水深", dep(p.fd)], ["津波浸水深", dep(p.td)]].filter(([, v]) => v != null);
+  new maplibregl.Popup({ closeButton: false }).setLngLat(e.lngLat)
+    .setHTML(`<dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>`).addTo(map);
+});
+map.on("mouseenter", "bld", () => map.getCanvas().style.cursor = "pointer");
+map.on("mouseleave", "bld", () => map.getCanvas().style.cursor = "");
+
+const vis = (ids, on) => ids.forEach(id => map.getLayer(id) && map.setLayoutProperty(id, "visibility", on ? "visible" : "none"));
+$("lCover").addEventListener("change", e => vis(["cover", "water-line"], e.target.checked));
+$("lRoad").addEventListener("change", e => vis(["roads"], e.target.checked));
+$("vAll").addEventListener("click", () => bounds && fit(bounds, 45));
+$("vCore").addEventListener("click", () => fit(CORE, 60));
+$("v2d").addEventListener("click", () => map.easeTo({ pitch: 0, bearing: 0, duration: 600 }));
+$("v3d").addEventListener("click", () => map.easeTo({ pitch: 60, bearing: -20, duration: 600 }));
+$("toggle").addEventListener("click", () => $("panel").classList.toggle("closed"));
+if (innerWidth <= 640) $("panel").classList.add("closed");
+
+new MutationObserver(applyTheme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
+}
+</script>
+</body>
+</html>
