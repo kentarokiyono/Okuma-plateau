@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>和歌山市 3Dマップ</title>
-<meta name="claude:search" content="和歌山市の建物約18.7万棟を国土交通省PLATEAUの3D都市モデル（2023年度、LOD1）から立体表示する3D地図。建物を用途・実測高さ・洪水浸水深・津波浸水深・構造で色分けでき、クリックで属性を表示する。回転・傾き操作ができる都市モデルビューア。">
+<meta name="claude:search" content="和歌山市の建物約18.7万棟を国土交通省PLATEAUの3D都市モデル（2023年度、LOD1）から立体表示する3D地図。建物を用途・実測高さ・洪水浸水深・津波浸水深・構造で色分けでき、クリックで属性を表示する。ソーラーカーを道路で運転し、太陽位置と建物の影から発電量・電力収支を試算する走行モードもある。回転・傾き操作ができる都市モデルビューア。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600&family=Noto+Sans+JP:wght@400;600&display=swap" rel="stylesheet">
@@ -69,12 +69,14 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--acc)}
       <button id="vCore" type="button">中心部</button>
       <button id="v2d" type="button">真上から</button>
       <button id="v3d" type="button">斜めから</button>
+      <button id="vDrive" type="button" style="flex-basis:100%;background:var(--acc);border-color:var(--acc);color:#10223a;font-weight:600">ソーラーカーで走る</button>
     </div>
     <p class="note">洪水は想定最大規模（L2）の河川全体での最大浸水深。建物をクリックで属性表示。</p>
     <p class="note">データ: 国土交通省 Project PLATEAU 和歌山市 3D都市モデル（CC BY 4.0）。背景: © OpenStreetMap contributors (ODbL)、Overture Maps Foundation。</p>
   </aside>
 </main>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="drive.js"></script>
 <script>
 {
 const $ = id => document.getElementById(id);
@@ -96,7 +98,7 @@ const NONE = "#c3ccd5";
 
 const MODES = [["u", "用途"], ["h", "高さ"], ["fd", "洪水"], ["td", "津波"], ["st", "構造"]];
 const state = { mode: "u" };
-let meta, stats;
+let meta, stats, DATA;
 
 const dark = () => {
   const t = document.documentElement.dataset.theme;
@@ -197,6 +199,7 @@ const D = "data/";
     ...Array.from({ length: meta.parts }, (_, i) => `bldg_${i}.json`)].map(f => load(D + f)));
   const feats = [];
   for (const c of chunks) decode(c, feats);
+  DATA = { roads, feats };
 
   const bin = (v, arr) => arr.findIndex(([t]) => v < t);
   stats = { u: [], st: [], h: [], fd: [], td: [], fd0: 0, td0: 0 };
@@ -255,6 +258,12 @@ $("vAll").addEventListener("click", () => bounds && fit(bounds, 45));
 $("vCore").addEventListener("click", () => fit(CORE, 60));
 $("v2d").addEventListener("click", () => map.easeTo({ pitch: 0, bearing: 0, duration: 600 }));
 $("v3d").addEventListener("click", () => map.easeTo({ pitch: 60, bearing: -20, duration: 600 }));
+$("vDrive").addEventListener("click", () => {
+  if (!DATA) return;
+  map.getCanvas().focus();
+  SolarDrive.start({ map, roads: DATA.roads, buildings: DATA.feats, height: f => f.properties.h,
+    center: [(CORE[0][0] + CORE[1][0]) / 2, (CORE[0][1] + CORE[1][1]) / 2], before: "bld" });
+});
 $("toggle").addEventListener("click", () => $("panel").classList.toggle("closed"));
 if (innerWidth <= 640) $("panel").classList.add("closed");
 

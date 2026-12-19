@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>大熊町 3Dマップ</title>
-<meta name="claude:search" content="福島県大熊町の建物を立体表示する3D地図。OpenStreetMap由来の建物データ（Overture Maps経由）を押し出し表示し、データ出典や高さの根拠で色分けして精度を確認できる。回転・傾き操作、既定高さの調整、建物クリックで属性表示ができる。PLATEAU風の3D都市モデルビューア。">
+<meta name="claude:search" content="福島県大熊町の建物を立体表示する3D地図。OpenStreetMap由来の建物データ（Overture Maps経由）を押し出し表示し、データ出典や高さの根拠で色分けして精度を確認できる。ソーラーカーを運転して日射・建物の影による発電と電力収支を試算する走行モードもある。回転・傾き操作、既定高さの調整、建物クリックで属性表示ができる。PLATEAU風の3D都市モデルビューア。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600&family=Noto+Sans+JP:wght@400;600&display=swap" rel="stylesheet">
@@ -77,11 +77,13 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--acc)}
       <button id="vCore" type="button">市街地</button>
       <button id="v2d" type="button">真上から</button>
       <button id="v3d" type="button">斜めから</button>
+      <button id="vDrive" type="button" style="flex-basis:100%;background:var(--acc);border-color:var(--acc);color:#10223a;font-weight:600">ソーラーカーで走る</button>
     </div>
     <p class="note">データ: © OpenStreetMap contributors (ODbL)、Overture Maps Foundation（2026-12-16版）、Microsoft ML Buildings ほか。建物をクリックで属性表示。</p>
   </aside>
 </main>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="drive.js"></script>
 <script>
 {
 const $ = id => document.getElementById(id);
@@ -92,7 +94,7 @@ const SRC = [
 ];
 const HS = [["height", "高さタグ", "#ff7a1a"], ["floors", "階数×3m", "#ffb066"], ["default", "既定値", "#8fa3b8"]];
 const state = { mode: "src", h: 6 };
-let counts = {}, hcounts = {};
+let counts = {}, hcounts = {}, DATA;
 
 const dark = () => {
   const t = document.documentElement.dataset.theme;
@@ -158,6 +160,7 @@ Promise.all([dataP, new Promise(r => map.on("load", r))]).then(([[boundary, cove
     counts[p.src] = (counts[p.src] || 0) + 1;
     hcounts[p.h_src] = (hcounts[p.h_src] || 0) + 1;
   }
+  DATA = { roads, bld };
   const total = bld.features.length;
   $("fTotal").textContent = total.toLocaleString();
   $("fOsm").textContent = Math.round(100 * (counts.OpenStreetMap || 0) / total) + "%";
@@ -223,6 +226,12 @@ $("vAll").addEventListener("click", () => bounds && fitAll());
 $("vCore").addEventListener("click", () => core && fitAll(60, core));
 $("v2d").addEventListener("click", () => map.easeTo({ pitch: 0, bearing: 0, duration: 600 }));
 $("v3d").addEventListener("click", () => map.easeTo({ pitch: 60, bearing: -20, duration: 600 }));
+$("vDrive").addEventListener("click", () => {
+  if (!DATA || !core) return;
+  SolarDrive.start({ map, roads: DATA.roads, buildings: DATA.bld.features,
+    height: f => f.properties.h_src === "default" ? state.h : f.properties.height,
+    center: [(core[0][0] + core[1][0]) / 2, (core[0][1] + core[1][1]) / 2], before: "bld" });
+});
 $("toggle").addEventListener("click", () => $("panel").classList.toggle("closed"));
 if (innerWidth <= 640) $("panel").classList.add("closed");
 
