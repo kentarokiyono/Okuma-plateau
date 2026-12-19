@@ -257,7 +257,9 @@ map.on("click", "bld", e => {
 map.on("mouseenter", "bld", () => map.getCanvas().style.cursor = "pointer");
 map.on("mouseleave", "bld", () => map.getCanvas().style.cursor = "");
 
-const SCENE = { base: "tiles/", before: "bld", hide: ["land", "city", "cover", "water-line", "roads"] };
+// 写真が冬（落葉期）なので、緑の判定を緩め、暗い常緑樹も拾う
+const SCENE = { base: "tiles/", before: "bld", bld: "bld", hide: ["land", "city", "cover", "water-line", "roads"], tran: "data/tran.json",
+  tree: { gr: 2.5, gb: 5, sd: 9, dark: true }, get roads() { return DATA?.roads; }, get buildings() { return DATA?.feats; } };
 function photo(on) {
   state.photo = on;
   $("lCover").disabled = $("lRoad").disabled = on;

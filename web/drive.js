@@ -178,7 +178,7 @@
       }
       return c;
     };
-    // 車から太陽方向へ光線を伸ばし、遮る建物・山を探す。返り値: "bldg" | "terrain" | null
+    // 車から太陽方向へ光線を伸ばし、遮る建物・木・山を探す。返り値: "bldg" | "tree" | "terrain" | null
     function shadedBy(x, y, alt, az, zCar) {
       const t = Math.tan(alt), dx = Math.sin(az), dy = Math.cos(az);
       const g0 = groundAt(x, y), base = g0 ?? 0, z0 = base + zCar;
@@ -194,6 +194,13 @@
           if (gnd === null) gnd = g0 === null ? 0 : (groundAt(px, py) ?? base);
           if (gnd + b.h > z && inPoly(b.p, px, py)) return "bldg";
         }
+      }
+      // 木（航空写真から置いた木。樹冠を円柱で近似、地面の高さは車と同じとみなす）
+      for (const tr of window.SolarScene?.trees?.() || []) {
+        const ex = (tr.x - lng0) * KX - x, ey = (tr.y - lat0) * KY - y, d = ex * dx + ey * dy;
+        if (d <= 0 || d > 60 || Math.abs(ex * dy - ey * dx) > tr.r * 0.85) continue;
+        const z = zCar + d * t;
+        if (z > tr.b && z < tr.h) return "tree";
       }
       if (g0 !== null) for (let d = 30; d <= 5000; d += d < 500 ? 25 : 60) {
         const g = groundAt(x + dx * d, y + dy * d);
@@ -256,7 +263,7 @@
 </dl>
 <canvas id="sd-spark" aria-label="直近2分の発電と消費"></canvas>
 <div class="key lg"><i style="background:#ff7a1a"></i>発電<i style="background:#4fb3e8"></i>消費（直近2分）</div>
-<p class="key">↑加速 ↓回生ブレーキ ←→次の分岐で曲がる C クルーズ（今の速度を保つ）。一方通行・信号なし、上限60km/h。日射は晴天モデル×天気係数の簡易推定。勾配は国土地理院の標高から。</p>
+<p class="key">↑加速 ↓回生ブレーキ ←→次の分岐で曲がる C クルーズ（今の速度を保つ）。一方通行・信号なし、上限60km/h。日射は晴天モデル×天気係数の簡易推定。木は航空写真の緑から推定して置いたもの（木陰では直達光2割）。勾配は国土地理院の標高から。</p>
 <p class="key">車両: ${V.name}。${V.mass}kg、Cd ${V.Cd}×${V.frontal}m²、Crr ${V.Crr}、パネル ${V.arrayArea}m²×${V.cellEff * 100}%、電池 ${V.batteryWh}Wh、インホイールモーター ${V.motorMaxA}A、補機 ${V.auxW}W。出典: kentarokiyono/energy-management</p>`;
     const padEl = document.createElement("div"); padEl.id = "sd-pad";
     padEl.innerHTML = `<button type="button" data-k="up" aria-label="加速">▲</button><button type="button" data-k="cruise" aria-label="クルーズ">C</button><button type="button" data-k="left" aria-label="左折">◀</button><button type="button" data-k="down" aria-label="ブレーキ">▼</button><button type="button" data-k="right" aria-label="右折">▶</button>`;
@@ -369,7 +376,8 @@
       S.lightT -= dt;
       if (S.lightT <= 0 && window.SolarScene) { S.lightT = 5; SolarScene.setSun(map, S.sunPos.alt, S.sunPos.az); }
       const cs = clearSky(S.sunPos.alt), sk = SKY[S.sky];
-      const gh = (S.shade ? 0 : cs.dni * sk[1] * Math.sin(Math.max(0, S.sunPos.alt))) + cs.dhi * sk[2];
+      const direct = S.shade === "tree" ? 0.2 : S.shade ? 0 : 1;  // 木の葉の隙間から2割程度届く
+      const gh = direct * cs.dni * sk[1] * Math.sin(Math.max(0, S.sunPos.alt)) + cs.dhi * sk[2];
       const tCell = S.tamb + gh * (0.92 - V.cellEff) / (20 + 2 * S.v);   // 走行風で冷える
       S.pSolar = gh * V.arrayArea * V.cellEff * V.mpptEff * (1 - V.gamma * (tCell - 25));
 
@@ -465,7 +473,7 @@
       $("sd-ws").textContent = WH(S.whSolar);
       $("sd-wm").textContent = WH(S.whMotor - S.whRegen);
       const net = S.pSolar - S.pMotor;
-      const state = S.sunPos.alt <= 0 ? "夜間（発電なし）" : S.shade === "bldg" ? "建物の影" : S.shade === "terrain" ? "山の影" : "日なた";
+      const state = S.sunPos.alt <= 0 ? "夜間（発電なし）" : S.shade === "bldg" ? "建物の影" : S.shade === "tree" ? "木の影" : S.shade === "terrain" ? "山の影" : "日なた";
       const jt = jst(S.clock), tm = `${pad2(jt.getUTCHours())}:${pad2(jt.getUTCMinutes())}`;
       const turn = S.intent < 0 ? " ／ 次の分岐: 左" : S.intent > 0 ? " ／ 次の分岐: 右" : "";
       const cr = S.cruise ? ` ／ クルーズ ${Math.round(S.cruise * 3.6)}km/h` : "";

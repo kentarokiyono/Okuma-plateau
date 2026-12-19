@@ -1,12 +1,13 @@
 """国土地理院タイル（シームレス空中写真・標高）を取得し、ビューア用のパックに詰める。
 usage:
-  python3 scripts/fetch_gsi.py <出力dir> --bbox xmin,ymin,xmax,ymax --bldg <建物ファイル...> [--z18min 20] [--cache DIR]
+  python3 scripts/fetch_gsi.py <出力dir> --bbox xmin,ymin,xmax,ymax --bldg <建物ファイル...> [--roads 道路.geojson] [--z18min 20] [--cache DIR]
 
 出力:
   <出力dir>/index.json         {"s":{z:{"bx_by":mask}}, "d":{...}, "photo":{...}, "dem":{...}, "bbox":[...]}
   <出力dir>/s/<z>/<bx>_<by>.webp  写真。8×8タイル(2048px)。maskはタイルの有無(16進、bit = tx + ty*8)
   <出力dir>/d/<z>/<bx>_<by>.png   標高（Terrarium形式）。同上
-写真の範囲: z8-16 はbbox全域、z17 は建物のあるタイル、z18 は建物が --z18min 棟以上のタイル（と、その親）。
+写真の範囲: z8-16 はbbox全域、z17 は建物のあるタイル、z18 は建物が --z18min 棟以上のタイルと車道が通るタイル（と、その親）。
+z17以上は軽くシャープをかけて WebP q75、それ以下は q65。
 標高: dem_png z9-14 をbbox全域。
 出典: 国土地理院（シームレス空中写真、標高タイル）を加工して作成
 """
@@ -14,7 +15,7 @@ import argparse, io, json, math, os, ssl, sys, time, urllib.request, urllib.erro
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 BASE = "https://cyberjapandata.gsi.go.jp/xyz"
 CA = "/root/.ccr/ca-bundle.crt"
@@ -41,6 +42,24 @@ def bldg_points(paths):
                 g = f["geometry"]; c = g["coordinates"]
                 ring = c[0] if g["type"] == "Polygon" else c[0][0]
                 yield ring[0][0], ring[0][1]
+
+SKIP = {"footway", "path", "steps", "pedestrian", "cycleway", "bridleway", "track", "service", "unknown"}
+
+def road_tiles(path, z, bbox):
+    # 車道（走行シミュレーションで走る道）が通るタイル。15m間隔で点を打つ
+    s = set()
+    for f in json.load(open(path))["features"]:
+        if f["properties"].get("class") in SKIP:
+            continue
+        g = f["geometry"]
+        for ln in [g["coordinates"]] if g["type"] == "LineString" else g["coordinates"] if g["type"] == "MultiLineString" else []:
+            for (x0, y0), (x1, y1) in zip(ln, ln[1:]):
+                n = max(1, int(math.hypot((x1 - x0) * 111320 * math.cos(math.radians(y0)), (y1 - y0) * 110540) / 15))
+                for i in range(n + 1):
+                    x, y = x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n
+                    if bbox[0] <= x <= bbox[2] and bbox[1] <= y <= bbox[3]:
+                        s.add(tile(x, y, z))
+    return s
 
 def get(url, path):
     if os.path.exists(path):
@@ -83,6 +102,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out"); ap.add_argument("--bbox", required=True)
     ap.add_argument("--bldg", nargs="+", required=True)
+    ap.add_argument("--roads")
     ap.add_argument("--z18min", type=int, default=20)
     ap.add_argument("--cache", default=os.path.expanduser("~/.cache/gsi"))
     A = ap.parse_args()
@@ -95,6 +115,8 @@ def main():
     c18 = Counter(tile(x, y, 18) for x, y in pts)
     want = {z: tiles_in(bb, z) for z in range(8, 17)}
     want[18] = {t for t, n in c18.items() if n >= A.z18min}
+    if A.roads:
+        want[18] |= road_tiles(A.roads, 18, bb)
     want[17] = set(c17) | {(x >> 1, y >> 1) for x, y in want[18]}
     jobs = [("s", z, x, y) for z, ts in want.items() for x, y in ts]
     jobs += [("d", z, x, y) for z in range(9, 15) for x, y in tiles_in(bb, z)]
@@ -138,7 +160,9 @@ def main():
         if k == "d":
             atlas.save(fn, "PNG", optimize=True)
         else:
-            atlas.save(fn, "WEBP", quality=65, method=6)
+            if z >= 17:
+                atlas = atlas.filter(ImageFilter.UnsharpMask(radius=1.2, percent=50, threshold=2))
+            atlas.save(fn, "WEBP", quality=75 if z >= 17 else 65, method=6)
         total += os.path.getsize(fn)
         index[k].setdefault(str(z), {})[f"{bx}_{by}"] = format(mask, "x")  # 64bitを16進文字列で
     zs = lambda k: sorted(int(z) for z in index[k])

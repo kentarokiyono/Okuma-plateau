@@ -227,7 +227,7 @@ $("hDef").addEventListener("input", e => {
   $("hOut").textContent = state.h;
   if (map.getLayer("bld")) map.setPaintProperty("bld", "fill-extrusion-height", heightExpr());
 });
-const SCENE = { base: "tiles/", before: "bld", hide: ["land", "cover", "water-line", "roads"] };
+const SCENE = { base: "tiles/", before: "bld", bld: "bld", hide: ["land", "cover", "water-line", "roads"], get roads() { return DATA?.roads; }, get buildings() { return DATA?.bld.features; } };
 function photo(on) {
   state.photo = on;
   $("lCover").disabled = $("lRoad").disabled = on;
