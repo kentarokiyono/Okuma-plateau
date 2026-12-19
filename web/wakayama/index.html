@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>和歌山市 3Dマップ</title>
-<meta name="claude:search" content="和歌山市の建物約18.7万棟を国土交通省PLATEAUの3D都市モデル（2023年度、LOD1）から立体表示する3D地図。建物を用途・実測高さ・洪水浸水深・津波浸水深・構造で色分けでき、クリックで属性を表示する。ソーラーカーを道路で運転し、太陽位置と建物の影から発電量・電力収支を試算する走行モードもある。回転・傾き操作ができる都市モデルビューア。">
+<meta name="claude:search" content="和歌山市の建物約18.7万棟を国土交通省PLATEAUの3D都市モデル（2023年度、LOD1）から立体表示する3D地図。建物を用途・実測高さ・洪水浸水深・津波浸水深・構造で色分けでき、クリックで属性を表示する。国土地理院の航空写真と地形で写実的に表示し、和歌山大学のソーラーカーYATA 61を道路で運転して、太陽位置・建物の影・勾配から発電量と電力収支を試算する走行モードもある。回転・傾き操作ができる都市モデルビューア。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600&family=Noto+Sans+JP:wght@400;600&display=swap" rel="stylesheet">
@@ -62,6 +62,7 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--acc)}
     <div class="seg" role="group" aria-label="色分け" id="modes"></div>
     <ul id="legend"></ul>
     <h2>レイヤ</h2>
+    <label><input id="lPhoto" type="checkbox" checked>航空写真・地形</label>
     <label><input id="lCover" type="checkbox" checked>森林・農地・水域</label>
     <label><input id="lRoad" type="checkbox" checked>道路</label>
     <div class="row">
@@ -72,10 +73,11 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--acc)}
       <button id="vDrive" type="button" style="flex-basis:100%;background:var(--acc);border-color:var(--acc);color:#10223a;font-weight:600">ソーラーカーで走る</button>
     </div>
     <p class="note">洪水は想定最大規模（L2）の河川全体での最大浸水深。建物をクリックで属性表示。</p>
-    <p class="note">データ: 国土交通省 Project PLATEAU 和歌山市 3D都市モデル（CC BY 4.0）。背景: © OpenStreetMap contributors (ODbL)、Overture Maps Foundation。</p>
+    <p class="note">データ: 国土交通省 Project PLATEAU 和歌山市 3D都市モデル（CC BY 4.0）。航空写真・標高: 国土地理院（シームレス空中写真・標高タイルを加工）。背景: © OpenStreetMap contributors (ODbL)、Overture Maps Foundation。車両: 和歌山大学ソーラーカー YATA 61 公開値（kentarokiyono/energy-management）。</p>
   </aside>
 </main>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="scene.js"></script>
 <script src="drive.js"></script>
 <script>
 {
@@ -96,8 +98,8 @@ const HEIGHT = [[6, "6m未満", "#cfe6f5"], [12, "6〜12m", "#8cc8ec"], [20, "12
 const SCOL = { "木造": "#c8915a", "非木造": "#7b8794", "不明": "#d0d6dc" };
 const NONE = "#c3ccd5";
 
-const MODES = [["u", "用途"], ["h", "高さ"], ["fd", "洪水"], ["td", "津波"], ["st", "構造"]];
-const state = { mode: "u" };
+const MODES = [["real", "写実"], ["u", "用途"], ["h", "高さ"], ["fd", "洪水"], ["td", "津波"], ["st", "構造"]];
+const state = { mode: "real", photo: true };
 let meta, stats, DATA;
 
 const dark = () => {
@@ -141,6 +143,7 @@ const map = new maplibregl.Map({
   center: [135.17, 34.23], zoom: 12, pitch: 55, bearing: -20, maxPitch: 75, attributionControl: false,
 });
 map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
+window._map = map;
 
 const stepExpr = (prop, classes, none) => {
   const e = ["step", ["get", prop], classes[0][2]];
@@ -149,6 +152,7 @@ const stepExpr = (prop, classes, none) => {
 };
 function colorExpr() {
   switch (state.mode) {
+    case "real": return SolarScene.wallExpr(["==", ["get", "st"], meta.structure.indexOf("木造")]);
     case "u": return ["match", ["get", "u"], ...meta.usage.flatMap((n, i) => [i, UCOL[n] || NONE]), NONE];
     case "h": return stepExpr("h", HEIGHT);
     case "fd": return stepExpr("fd", DEPTH, true);
@@ -158,6 +162,7 @@ function colorExpr() {
 }
 function legend() {
   let rows;
+  if (state.mode === "real") { $("legend").innerHTML = `<li>外壁は構造（木造／それ以外）ごとの目安の色</li>`; return; }
   const cls = (arr, key) => arr.map(([, l, c], i) => [l, c, stats[key][i]]);
   if (state.mode === "u") rows = meta.usage.map((n, i) => [n, UCOL[n] || NONE, stats.u[i]]).filter(r => r[2]).sort((a, b) => b[2] - a[2]);
   if (state.mode === "h") rows = cls(HEIGHT, "h");
@@ -238,6 +243,7 @@ const D = "data/";
   legend();
   fit(CORE, 60);
   $("status").remove();
+  if (state.photo) photo(true);
 })().catch(e => { $("status").textContent = "読み込み失敗: " + e.message; });
 
 const dep = v => v > 0 ? `${v} m` : "想定なし";
@@ -251,6 +257,14 @@ map.on("click", "bld", e => {
 map.on("mouseenter", "bld", () => map.getCanvas().style.cursor = "pointer");
 map.on("mouseleave", "bld", () => map.getCanvas().style.cursor = "");
 
+const SCENE = { base: "tiles/", before: "bld", hide: ["land", "city", "cover", "water-line", "roads"] };
+function photo(on) {
+  state.photo = on;
+  $("lCover").disabled = $("lRoad").disabled = on;
+  if (on) SolarScene.enable(map, SCENE).catch(e => console.error(e));
+  else { SolarScene.disable(map, SCENE); vis(["cover", "water-line"], $("lCover").checked); vis(["roads"], $("lRoad").checked); }
+}
+$("lPhoto").addEventListener("change", e => photo(e.target.checked));
 const vis = (ids, on) => ids.forEach(id => map.getLayer(id) && map.setLayoutProperty(id, "visibility", on ? "visible" : "none"));
 $("lCover").addEventListener("change", e => vis(["cover", "water-line"], e.target.checked));
 $("lRoad").addEventListener("change", e => vis(["roads"], e.target.checked));
@@ -262,7 +276,7 @@ $("vDrive").addEventListener("click", () => {
   if (!DATA) return;
   map.getCanvas().focus();
   SolarDrive.start({ map, roads: DATA.roads, buildings: DATA.feats, height: f => f.properties.h,
-    center: [(CORE[0][0] + CORE[1][0]) / 2, (CORE[0][1] + CORE[1][1]) / 2], before: "bld" });
+    center: [135.1905, 34.2315], before: "bld" });  // JR和歌山駅の西側（平坦な市街地）から出発
 });
 $("toggle").addEventListener("click", () => $("panel").classList.toggle("closed"));
 if (innerWidth <= 640) $("panel").classList.add("closed");

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>大熊町 3Dマップ</title>
-<meta name="claude:search" content="福島県大熊町の建物を立体表示する3D地図。OpenStreetMap由来の建物データ（Overture Maps経由）を押し出し表示し、データ出典や高さの根拠で色分けして精度を確認できる。ソーラーカーを運転して日射・建物の影による発電と電力収支を試算する走行モードもある。回転・傾き操作、既定高さの調整、建物クリックで属性表示ができる。PLATEAU風の3D都市モデルビューア。">
+<meta name="claude:search" content="福島県大熊町の建物を立体表示する3D地図。OpenStreetMap由来の建物データ（Overture Maps経由）を押し出し表示し、データ出典や高さの根拠で色分けして精度を確認できる。国土地理院の航空写真と地形で写実的に表示し、和歌山大学のソーラーカーYATA 61を運転して日射・建物の影・勾配による発電と電力収支を試算する走行モードもある。回転・傾き操作、既定高さの調整、建物クリックで属性表示ができる。PLATEAU風の3D都市モデルビューア。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600&family=Noto+Sans+JP:wght@400;600&display=swap" rel="stylesheet">
@@ -62,7 +62,8 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--acc)}
     <button id="toggle" type="button">表示設定</button>
     <h2>色分け</h2>
     <div class="seg" role="group" aria-label="色分け">
-      <button id="mSrc" type="button" aria-pressed="true">データ出典</button>
+      <button id="mReal" type="button" aria-pressed="true">写実</button>
+      <button id="mSrc" type="button" aria-pressed="false">データ出典</button>
       <button id="mH" type="button" aria-pressed="false">高さの根拠</button>
     </div>
     <ul id="legend"></ul>
@@ -70,6 +71,7 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--acc)}
     <input id="hDef" type="range" min="3" max="15" step="1" value="6" aria-label="既定の高さ">
     <p class="note">高さ情報のない建物に適用</p>
     <h2>レイヤ</h2>
+    <label><input id="lPhoto" type="checkbox" checked>航空写真・地形</label>
     <label><input id="lCover" type="checkbox" checked>森林・農地・水域</label>
     <label><input id="lRoad" type="checkbox" checked>道路</label>
     <div class="row">
@@ -79,10 +81,11 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--acc)}
       <button id="v3d" type="button">斜めから</button>
       <button id="vDrive" type="button" style="flex-basis:100%;background:var(--acc);border-color:var(--acc);color:#10223a;font-weight:600">ソーラーカーで走る</button>
     </div>
-    <p class="note">データ: © OpenStreetMap contributors (ODbL)、Overture Maps Foundation（2026-12-16版）、Microsoft ML Buildings ほか。建物をクリックで属性表示。</p>
+    <p class="note">データ: © OpenStreetMap contributors (ODbL)、Overture Maps Foundation（2026-12-16版）、Microsoft ML Buildings ほか。航空写真・標高: 国土地理院（シームレス空中写真・標高タイルを加工）。車両: 和歌山大学ソーラーカー YATA 61 公開値（kentarokiyono/energy-management）。建物をクリックで属性表示。</p>
   </aside>
 </main>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="scene.js"></script>
 <script src="drive.js"></script>
 <script>
 {
@@ -93,7 +96,7 @@ const SRC = [
   ["doi:10.5281/zenodo.8174931", "zenodo 8174931", "#b04fd8"],
 ];
 const HS = [["height", "高さタグ", "#ff7a1a"], ["floors", "階数×3m", "#ffb066"], ["default", "既定値", "#8fa3b8"]];
-const state = { mode: "src", h: 6 };
+const state = { mode: "real", h: 6, photo: true };
 let counts = {}, hcounts = {}, DATA;
 
 const dark = () => {
@@ -125,13 +128,15 @@ const map = new maplibregl.Map({
   center: [140.97, 37.405], zoom: 12, pitch: 55, bearing: -20, maxPitch: 75, attributionControl: false,
 });
 map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
+window._map = map;
 
-const colorExpr = () => state.mode === "src"
+const colorExpr = () => state.mode === "real" ? SolarScene.wallExpr(["==", ["get", "class"], "house"]) : state.mode === "src"
   ? ["match", ["get", "src"], ...SRC.flatMap(([k, , c]) => [k, c]), "#8fa3b8"]
   : ["match", ["get", "h_src"], ...HS.flatMap(([k, , c]) => [k, c]), "#8fa3b8"];
 const heightExpr = () => ["case", ["==", ["get", "h_src"], "default"], state.h, ["get", "height"]];
 
 function legend() {
+  if (state.mode === "real") { $("legend").innerHTML = "<li>外壁は目安の色（住宅は木造系の色）</li>"; return; }
   const rows = state.mode === "src"
     ? SRC.map(([k, l, c]) => [l, c, counts[k] || 0])
     : HS.map(([k, l, c]) => [l, c, hcounts[k] || 0]);
@@ -172,7 +177,7 @@ Promise.all([dataP, new Promise(r => map.on("load", r))]).then(([[boundary, cove
   map.addSource("boundary", { type: "geojson", data: boundary });
   map.addSource("cover", { type: "geojson", data: cover });
   map.addSource("roads", { type: "geojson", data: roads });
-  map.addSource("bld", { type: "geojson", data: bld });
+  map.addSource("bld", { type: "geojson", data: bld, generateId: true });
   map.addLayer({ id: "land", type: "fill", source: "boundary", paint: { "fill-color": "#fff" } });
   map.addLayer({ id: "cover", type: "fill", source: "cover", filter: ["!=", ["get", "kind"], "water_line"], paint: { "fill-color": "#ccc" } });
   map.addLayer({ id: "water-line", type: "line", source: "cover", filter: ["==", ["get", "kind"], "water_line"], paint: { "line-color": "#aad", "line-width": 1.5 } });
@@ -190,6 +195,7 @@ Promise.all([dataP, new Promise(r => map.on("load", r))]).then(([[boundary, cove
   legend();
   fitAll(60, core);
   $("status").remove();
+  if (state.photo) photo(true);
 }).catch(e => { $("status").textContent = "読み込み失敗: " + e.message; });
 
 map.on("click", "bld", e => {
@@ -207,11 +213,13 @@ map.on("mouseleave", "bld", () => map.getCanvas().style.cursor = "");
 
 const setMode = m => {
   state.mode = m;
+  $("mReal").setAttribute("aria-pressed", m === "real");
   $("mSrc").setAttribute("aria-pressed", m === "src");
   $("mH").setAttribute("aria-pressed", m === "h");
   if (map.getLayer("bld")) map.setPaintProperty("bld", "fill-extrusion-color", colorExpr());
   legend();
 };
+$("mReal").addEventListener("click", () => setMode("real"));
 $("mSrc").addEventListener("click", () => setMode("src"));
 $("mH").addEventListener("click", () => setMode("h"));
 $("hDef").addEventListener("input", e => {
@@ -219,6 +227,14 @@ $("hDef").addEventListener("input", e => {
   $("hOut").textContent = state.h;
   if (map.getLayer("bld")) map.setPaintProperty("bld", "fill-extrusion-height", heightExpr());
 });
+const SCENE = { base: "tiles/", before: "bld", hide: ["land", "cover", "water-line", "roads"] };
+function photo(on) {
+  state.photo = on;
+  $("lCover").disabled = $("lRoad").disabled = on;
+  if (on) SolarScene.enable(map, SCENE).catch(e => console.error(e));
+  else { SolarScene.disable(map, SCENE); vis(["cover", "water-line"], $("lCover").checked); vis(["roads"], $("lRoad").checked); }
+}
+$("lPhoto").addEventListener("change", e => photo(e.target.checked));
 const vis = (ids, on) => ids.forEach(id => map.getLayer(id) && map.setLayoutProperty(id, "visibility", on ? "visible" : "none"));
 $("lCover").addEventListener("change", e => vis(["cover", "water-line"], e.target.checked));
 $("lRoad").addEventListener("change", e => vis(["roads"], e.target.checked));
